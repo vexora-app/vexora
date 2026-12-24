@@ -1,0 +1,10 @@
+*.exe
+*.exe~
+dist/
+selftest*.png
+selftest.json
+
+# personal defaults and local notes, never published
+wintuner.json
+CLAUDE.md
+.claude/

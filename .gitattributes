@@ -1,0 +1,6 @@
+# Same bytes on every machine: the UI and the manifest are embedded in the exe, so line endings change its hash.
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.png binary
+*.ico binary
+*.syso binary
