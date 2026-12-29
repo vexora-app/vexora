@@ -3,23 +3,24 @@
 Windows and CS2 optimizer that changes only what it can undo and says how strong the evidence behind each tweak is.
 One portable file: no installer, no account, no telemetry.
 
-[По-русски](README.ru.md) · [Releases](../../releases) · [Code signing policy](#code-signing-policy) · [Privacy](#privacy)
+[Releases](../../releases) · [Code signing policy](#code-signing-policy) · [Privacy](#privacy)
 
-**Status: early version.** Used on Windows 11 with an Intel CPU and an NVIDIA card. Windows 10, AMD and laptops are not tested yet.
+**Status: early version. The interface is in English only for now.** Used on Windows 11 with an Intel CPU and an NVIDIA card. Windows 10, AMD and laptops are not tested yet.
 
 ## What it does
+
+Simple mode shows one Home page plus Startup, Cleanup and History. Advanced mode shows everything:
 
 | Page | What you get |
 |---|---|
 | Overview | Finds hardware and Windows problems and builds a plan for a profile: Balanced, Competitive or Maximum |
-| Tweaks | 47 tweaks. Each one shows what it changes, why, the evidence (Measured or Likely) and the risk |
+| Tweaks | 47 tweaks. Each one shows what it changes, why, the evidence (Measured or Not measured) and the risk. A separate tab finds leftovers of other optimizers (13 checks) and restores Windows defaults |
+| Startup | Turns startup programs off the way Task Manager does |
+| Cleanup | Caches and temporary files from a fixed list of folders (open files and links are skipped); installed programs with their own uninstallers and Store apps from a fixed list; large folders, view only |
 | Network | Ping, DNS comparison, DNS switch with undo |
-| CS2 | Checks video settings and launch options, writes a managed config, copies your files first |
-| Cleanup | Caches and temporary files from a fixed list of folders. Open files and links are skipped |
-| Startup, Apps | Turns startup programs off the way Task Manager does; removes Store apps from a fixed list |
-| Old tweaks | Finds leftovers of other optimizers (13 checks) and restores Windows defaults |
-| Test data, Measurements | Results of an open CS2 test, and a comparison of your own PresentMon or CapFrameX logs |
-| Journal | Every change with its old value. Undo one or all |
+| Games | CS2: checks video settings and launch options, writes a managed config, copies your files first |
+| Measure | The system before and after your changes, your own PresentMon or CapFrameX logs, and results of an open CS2 test |
+| History | Every change with its old value. Undo one or all |
 
 It also lists 13 popular "optimizations" it refuses to apply, with the reason for each.
 
@@ -54,8 +55,8 @@ When you compare your own logs, a verdict needs at least 3 runs per side and a d
 Download `Vexora.exe` from [Releases](../../releases) and run it. There is no installer. Windows 10 or 11, 64-bit;
 if the Microsoft Edge WebView2 runtime is missing, the interface opens in your browser.
 
-To remove it: open Journal, press "Undo everything", then delete `Vexora.exe` and the folder `%LOCALAPPDATA%\WinTuner`
-(journal, measurements, copies of CS2 files). Undo first: the journal is what makes undo possible.
+To remove it: open History, press "Undo everything", then delete `Vexora.exe` and the folder `%LOCALAPPDATA%\WinTuner`
+(history of changes, measurements, copies of CS2 files). Undo first: that history is what makes undo possible.
 
 ### "Windows protected your PC"
 
@@ -86,7 +87,7 @@ Tests run on a model of Windows and never touch the real system. Releases are bu
 This program will not transfer any information to other networked systems unless specifically requested by the user or
 the person installing or operating it.
 
-- No telemetry, no account, no update check. The journal and measurements stay in `%LOCALAPPDATA%\WinTuner`.
+- No telemetry, no account, no update check. The history of changes and measurements stay in `%LOCALAPPDATA%\WinTuner`.
 - The Network page sends pings and DNS queries to your router and to public DNS servers (Cloudflare, Google and others shown on the page) only when you press the button.
 - The interface talks to the program on `127.0.0.1` with a one-time key.
 - The window is drawn by Microsoft Edge WebView2, a Windows component covered by the [Microsoft privacy statement](https://privacy.microsoft.com/privacystatement).

@@ -70,12 +70,20 @@ type Sys interface {
 	Env(name string) string
 	DataDir() string
 	Discover() SystemInfo
+	// Drives lists the fixed drives with their size and free space.
+	Drives() []Drive
+	// Icons returns the icon of each program file as a PNG data URI, "" when there is none.
+	Icons(paths []string) []string
 	ProcessRunning(exe string) bool
 	Counters() Counters
 	TimerResolutionMs() float64
 	RecycleBin() (bytes int64, items int64)
 	EmptyRecycleBin() error
 	Open(target string) error
+	// Recycle moves one file to the Recycle Bin.
+	Recycle(path string) error
+	// Launch starts a command line and does not wait for it.
+	Launch(cmdline string) error
 	// ProcAffinity returns the affinity mask of the first running process with this image name and the system mask.
 	ProcAffinity(exe string) (proc, system uint64, err error)
 	SetProcAffinity(exe string, mask uint64) error

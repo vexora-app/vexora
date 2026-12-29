@@ -36,6 +36,7 @@ var (
 	pEnumDisplaySettingsW     = user32.NewProc("EnumDisplaySettingsW")
 	pSHQueryRecycleBinW       = shell32.NewProc("SHQueryRecycleBinW")
 	pSHEmptyRecycleBinW       = shell32.NewProc("SHEmptyRecycleBinW")
+	pSHFileOperationW         = shell32.NewProc("SHFileOperationW")
 	pNtQueryTimerResolution   = ntdll.NewProc("NtQueryTimerResolution")
 	pNtQuerySystemInformation = ntdll.NewProc("NtQuerySystemInformation")
 )
@@ -448,6 +449,49 @@ func (winSys) EmptyRecycleBin() error {
 	if int32(hr) < 0 {
 		return fmt.Errorf("SHEmptyRecycleBin: 0x%08x", uint32(hr))
 	}
+	return nil
+}
+
+type shFileOp struct {
+	Hwnd    uintptr
+	Func    uint32
+	From    *uint16
+	To      *uint16
+	Flags   uint16
+	Aborted int32
+	NameMap uintptr
+	Title   *uint16
+}
+
+func (winSys) Recycle(path string) error {
+	from, err := windows.UTF16FromString(path)
+	if err != nil {
+		return err
+	}
+	from = append(from, 0) // the list is closed by a second zero
+	// FO_DELETE with ALLOWUNDO, quiet, and a warning instead of a silent permanent delete for oversized files
+	op := shFileOp{Func: 3, From: &from[0], Flags: 0x40 | 0x4 | 0x10 | 0x400 | 0x4000}
+	if r, _, _ := pSHFileOperationW.Call(uintptr(unsafe.Pointer(&op))); r != 0 {
+		return fmt.Errorf("SHFileOperation: 0x%x", r)
+	}
+	if op.Aborted != 0 {
+		return errors.New("cancelled")
+	}
+	return nil
+}
+
+func (winSys) Launch(cmdline string) error {
+	arg, err := windows.UTF16PtrFromString(cmdline)
+	if err != nil {
+		return err
+	}
+	si := windows.StartupInfo{Cb: uint32(unsafe.Sizeof(windows.StartupInfo{}))}
+	var pi windows.ProcessInformation
+	if err := windows.CreateProcess(nil, arg, nil, nil, false, 0, nil, nil, &si, &pi); err != nil {
+		return err
+	}
+	_ = windows.CloseHandle(pi.Thread)
+	_ = windows.CloseHandle(pi.Process)
 	return nil
 }
 

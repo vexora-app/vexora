@@ -240,7 +240,7 @@ func TestLockedKeyGivesHintAndNA(t *testing.T) {
 	e, f := newTest(t, true)
 	f.locked = map[string]bool{lk(`HKLM\SOFTWARE\Policies\Microsoft\Dsh`): true}
 	r := e.Apply([]string{"widgets_off"}, false)
-	if len(r) != 1 || r[0].OK || r[0].Hint == nil || !strings.Contains(r[0].Hint.EN, "Apps page") {
+	if len(r) != 1 || r[0].OK || r[0].Hint == nil || !strings.Contains(r[0].Hint.EN, "Cleanup → Apps") {
 		t.Fatalf("locked write must fail with a hint: %+v", r)
 	}
 	if v := e.view(findTweak("widgets_off")); v.Status != "na" || v.NA.EN == "" {

@@ -105,6 +105,10 @@ type StateResp struct {
 	Journal    []Entry     `json:"journal"`
 	JournalErr string      `json:"journalErr,omitempty"`
 	Plans      [4][]string `json:"plans"`
+	Down       [4]DownPlan `json:"down"`     // undo preview for going down to profile 0 (before VEXORA), 1, 2 (3: always empty)
+	Applied    int         `json:"applied"`  // profile VEXORA has in effect now (0 = none)
+	Active     int         `json:"active"`   // active journal entries ("undo everything" undoes them)
+	Defaults   DefaultPlan `json:"defaults"` // "Windows default": factory values for the catalog settings
 	DataDir    string      `json:"dataDir"`
 }
 
@@ -137,6 +141,12 @@ func (a *App) State() StateResp {
 		}
 	}
 	st.Plans[0] = []string{}
+	for p := 0; p <= 2; p++ {
+		st.Down[p] = a.eng.DowngradePlan(p, views)
+	}
+	st.Down[3] = DownPlan{Revert: []DownItem{}, Keep: []DownItem{}}
+	st.Applied, st.Active = a.eng.AppliedProfile(views)
+	st.Defaults = a.eng.DefaultsPlan(views)
 	return st
 }
 
@@ -297,12 +307,26 @@ func (a *App) Handler() http.Handler {
 		}
 		return ok, a.eng.Revert(rq.Entry)
 	})
+	api("downgrade", func(b []byte) (any, error) {
+		var rq struct {
+			Profile int `json:"profile"`
+		}
+		if err := json.Unmarshal(b, &rq); err != nil {
+			return nil, err
+		}
+		n, err := a.eng.Downgrade(rq.Profile)
+		return map[string]int{"reverted": n}, err
+	})
+	api("resetDefaults", func([]byte) (any, error) {
+		n, err := a.eng.ResetDefaults()
+		return map[string]int{"reset": n}, err
+	})
 	api("revertAll", func([]byte) (any, error) {
 		n, err := a.eng.RevertAll()
 		return map[string]int{"reverted": n}, err
 	})
 	api("startup", func([]byte) (any, error) {
-		s := a.eng.Startup()
+		s := a.eng.StartupWithIcons()
 		if s == nil {
 			s = []StartupItem{}
 		}
@@ -332,6 +356,46 @@ func (a *App) Handler() http.Handler {
 			return nil, err
 		}
 		return a.eng.CleanDelete(rq.IDs, rq.CleanOpts), nil
+	})
+	api("folders", func(b []byte) (any, error) {
+		var rq struct {
+			Drive  string `json:"drive"`
+			Path   string `json:"path"`
+			Rescan bool   `json:"rescan"`
+		}
+		_ = json.Unmarshal(b, &rq)
+		return a.eng.Folders(rq.Drive, rq.Path, rq.Rescan)
+	})
+	api("storage", func(b []byte) (any, error) {
+		var rq struct {
+			Parts  []CleanPart `json:"parts"`
+			Bin    int64       `json:"bin"`
+			Rescan bool        `json:"rescan"`
+		}
+		_ = json.Unmarshal(b, &rq)
+		return a.eng.Storage(rq.Parts, rq.Bin, rq.Rescan)
+	})
+	api("folders/open", func(b []byte) (any, error) {
+		var rq struct {
+			Path string `json:"path"`
+		}
+		_ = json.Unmarshal(b, &rq)
+		return ok, a.eng.OpenFolder(rq.Path)
+	})
+	api("drives", func([]byte) (any, error) { return a.eng.Drives(), nil })
+	api("programs", func([]byte) (any, error) { return a.eng.ProgramsWithIcons(), nil })
+	api("programs/uninstall", func(b []byte) (any, error) {
+		var rq struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(b, &rq); err != nil {
+			return nil, err
+		}
+		how, err := a.eng.Uninstall(rq.ID)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{"how": how}, nil
 	})
 	api("net", func(b []byte) (any, error) {
 		var rq struct {
@@ -458,6 +522,8 @@ func (a *App) Handler() http.Handler {
 			"graphics": "ms-settings:display-advancedgraphics", "startupapps": "ms-settings:startupapps",
 			"security": "windowsdefender://coreisolation", "restore": "rstrui.exe"}
 		targets["storage"] = "ms-settings:storagesense"
+		targets["backup"] = "ms-settings:backup"
+		targets["update"] = "ms-settings:windowsupdate"
 		targets["network"] = "ms-settings:network-advancedsettings"
 		t, found := targets[rq.What]
 		if fam, isStore := strings.CutPrefix(rq.What, "store:"); isStore && rePkg.MatchString(fam) {

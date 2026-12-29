@@ -16,12 +16,14 @@ import (
 type StartupItem struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
+	Title   string `json:"title,omitempty"` // what people call the program
 	Command string `json:"command"`
 	Source  string `json:"source"` // HKCU | HKLM | Folder | CommonFolder
 	Enabled bool   `json:"enabled"`
 	Admin   bool   `json:"admin"`
 	Advice  string `json:"advice"` // keep | optional | disable
 	Note    L      `json:"note"`
+	Icon    string `json:"icon,omitempty"`
 
 	approvedKey string
 }
@@ -52,6 +54,7 @@ var startupHints = []hint{
 	{"steelseries", "keep", L{"ПО гарнитуры: без него пропадут профили звука", "Headset software: sound profiles stop working without it"}},
 	{"processlasso", "keep", L{"Управляет схемой питания и приоритетами", "Manages the power plan and priorities"}},
 	{"processgovernor", "keep", L{"Часть Process Lasso", "Part of Process Lasso"}},
+	{"rtkaud", "keep", L{"Звук Realtek: значок и настройки", "Realtek sound: tray icon and settings"}},
 	{"msiafterburner", "optional", L{"Нужен только для оверлея и кривой вентиляторов", "Needed only for the overlay and fan curve"}},
 	{"rtss", "optional", L{"Оверлей и ограничитель кадров", "Overlay and frame limiter"}},
 	{"faceit", "keep", L{"Античит должен стартовать с системой", "The anti-cheat must start with the system"}},
@@ -75,6 +78,34 @@ var startupHints = []hint{
 	{"java", "disable", L{"Проверка обновлений Java", "Java update check"}},
 	{"itunes", "disable", L{"Помощник iTunes", "iTunes helper"}},
 	{"wallpaper", "optional", L{"Живые обои нагружают видеокарту", "Animated wallpapers load the GPU"}},
+}
+
+// startupNames turns registry value names into what people call the program.
+var startupNames = []struct {
+	match, title string
+	note         L
+}{
+	{"bitwarden", "Bitwarden", L{"Менеджер паролей", "Password manager"}},
+	{"rtkaud", "Realtek audio", L{"Звуковой драйвер", "Audio driver"}},
+	{"securityhealth", "Windows Security", L{"Значок защиты Windows", "Windows Security tray icon"}},
+	{"googledrivefs", "Google Drive", L{"Синхронизирует файлы Drive", "Keeps your Drive files in sync"}},
+	{"epicgameslauncher", "Epic Games Launcher", L{"Лаунчер можно открыть при необходимости", "The launcher can be opened when needed"}},
+	{"d5launcher", "D5 Launcher", L{"Лаунчер D5 Render", "Launcher for D5 Render"}},
+	{"logidownloadassistant", "Logitech installer", L{"Предлагает поставить ПО Logitech", "Offers to install Logitech software"}},
+	{"logi download assistant", "Logitech installer", L{"Предлагает поставить ПО Logitech", "Offers to install Logitech software"}},
+	{"lghub", "Logitech G HUB", L{"Профили мыши и клавиатуры Logitech", "Logitech mouse and keyboard profiles"}},
+	{"steelseries", "SteelSeries GG", L{"ПО гарнитуры: без него пропадут профили звука", "Headset software: sound profiles stop working without it"}},
+	{"microsoftedgeautolaunch", "Microsoft Edge", L{"Фоновый запуск Edge", "Edge background launch"}},
+}
+
+func nameStartup(it *StartupItem) {
+	s := strings.ToLower(it.Name + " " + it.Command)
+	for _, n := range startupNames {
+		if strings.Contains(s, n.match) {
+			it.Title, it.Note = n.title, n.note
+			return
+		}
+	}
 }
 
 func adviseStartup(name, cmd string) (string, L) {
@@ -112,6 +143,7 @@ func (e *Engine) Startup() []StartupItem {
 			it := StartupItem{ID: runKey + "|" + n, Name: n, Command: vals[n].S, Source: src, Admin: admin, approvedKey: appr}
 			it.Enabled = approvedEnabled(s, appr, n)
 			it.Advice, it.Note = adviseStartup(n, it.Command)
+			nameStartup(&it)
 			out = append(out, it)
 		}
 	}
@@ -131,6 +163,7 @@ func (e *Engine) Startup() []StartupItem {
 				Command: filepath.Join(dir, en.Name()), Source: src, Admin: admin, approvedKey: appr}
 			it.Enabled = approvedEnabled(s, appr, en.Name())
 			it.Advice, it.Note = adviseStartup(en.Name(), "")
+			nameStartup(&it)
 			out = append(out, it)
 		}
 	}
@@ -254,6 +287,10 @@ var cleanCatalog = []CleanItem{
 	{ID: "recycle", Default: false, Kind: "recycle", Group: "system",
 		Title: L{"Корзина", "Recycle Bin"},
 		Desc:  L{"Удаление из корзины необратимо.", "Emptying the Recycle Bin cannot be undone."}},
+	// after "recycle": installers go into the bin and must survive emptying it
+	{ID: "installers", Default: false, Kind: "installers", Group: "system",
+		Title: L{"Старые установщики в Загрузках", "Old installers in Downloads"},
+		Desc:  L{"Установщики старше 30 дней. Уходят в корзину.", "Setup files older than 30 days. They go to the Recycle Bin, so you can restore them."}},
 }
 
 var reEnv = regexp.MustCompile(`%([A-Za-z_]+)%`)
@@ -408,6 +445,10 @@ func (e *Engine) cleanRun(ids map[string]bool, del bool, o CleanOpts) []CleanIte
 			out = append(out, it)
 			continue
 		}
+		if it.Kind == "installers" {
+			out = append(out, e.installers(it, del, skip, time.Duration(o.MinAgeDays)*24*time.Hour))
+			continue
+		}
 		age := time.Duration(it.MinAgeH) * time.Hour
 		if d := time.Duration(o.MinAgeDays) * 24 * time.Hour; d > age {
 			age = d
@@ -454,26 +495,68 @@ type Finding struct {
 	Level string `json:"level"` // critical | warn | info | good
 	Title L      `json:"title"`
 	Text  L      `json:"text"`
-	Go    string `json:"go,omitempty"` // page or tweak to jump to
+	Go    string `json:"go,omitempty"`   // page or tweak to jump to
+	Easy  *Easy  `json:"easy,omitempty"` // same finding in everyday words (simple mode)
+	Row   *Row   `json:"row,omitempty"`  // critical and warn findings: the line in the check report
+}
+
+// Row is a finding as a line of the check report: what was checked, what it is now, what is normal.
+type Row struct {
+	Group string `json:"group"` // stab | speed
+	What  L      `json:"what"`
+	Sub   L      `json:"sub"`
+	Now   L      `json:"now"`
+	Note  L      `json:"note"`
+	Norm  L      `json:"norm"`
+	Act   L      `json:"act"`
+}
+
+// Easy is a finding told to someone who knows nothing about PCs.
+type Easy struct {
+	Title L `json:"title"`
+	Text  L `json:"text"`
 }
 
 func Findings(si SystemInfo, views []TweakView) []Finding {
 	var f []Finding
-	add := func(level string, title, text L, goTo string) { f = append(f, Finding{level, title, text, goTo}) }
+	add := func(level string, title, text L, goTo string) {
+		f = append(f, Finding{Level: level, Title: title, Text: text, Go: goTo})
+	}
+	row := func(group string, what, sub, now, note, norm, act L) {
+		f[len(f)-1].Row = &Row{group, what, sub, now, note, norm, act}
+	}
+	howTo, whatDo := L{"Как включить", "How to turn on"}, L{"Что делать", "What to do"}
+	// easy attaches the everyday-words variant to the finding added just before it.
+	easy := func(tr, te, xr, xe string) { f[len(f)-1].Easy = &Easy{L{tr, te}, L{xr, xe}} }
 	d := si.Display
 	if d.Hz > 0 && d.MaxHz > d.Hz+1 {
 		add("critical", L{fmt.Sprintf("Монитор работает на %d Гц из %d", d.Hz, d.MaxHz), fmt.Sprintf("The monitor runs at %d Hz out of %d", d.Hz, d.MaxHz)},
-			L{"Это самая большая потеря плавности на этом ПК. Параметры → Дисплей → Расширенные параметры дисплея → Частота обновления.", "This is the biggest smoothness loss on this PC. Settings → Display → Advanced display → Refresh rate."}, "")
+			L{"Это самая большая потеря плавности на этом ПК. Параметры → Дисплей → Расширенные параметры дисплея → Частота обновления.", "This is the biggest smoothness loss on this PC. Settings → Display → Advanced display → Refresh rate."}, "display")
+		ratio := fmt.Sprintf("%.1f", float64(d.MaxHz)/float64(d.Hz))
+		row("speed", L{"Монитор", "Monitor"}, L{"Самая большая потеря плавности", "The biggest loss of smoothness"},
+			L{fmt.Sprintf("%d Гц", d.Hz), fmt.Sprintf("%d Hz", d.Hz)}, L{"в " + strings.Replace(ratio, ".", ",", 1) + " раза ниже возможной", ratio + "× lower than it can"},
+			L{fmt.Sprintf("%d Гц", d.MaxHz), fmt.Sprintf("%d Hz", d.MaxHz)}, L{fmt.Sprintf("Как включить %d Гц", d.MaxHz), fmt.Sprintf("How to set %d Hz", d.MaxHz)})
+		easy("Экран обновляется реже, чем умеет", "The screen refreshes less often than it can",
+			fmt.Sprintf("Из-за этого движение выглядит менее плавным: сейчас %d раз в секунду, а монитор умеет %d. Откройте Параметры → Дисплей → Расширенные параметры дисплея и выберите большее число.", d.Hz, d.MaxHz), fmt.Sprintf("%d Hz now, this monitor can do %d Hz.", d.Hz, d.MaxHz))
 	}
 	if n := len(si.Sticks); n == 1 {
 		add("warn", L{"Память работает в одноканальном режиме", "Memory runs in single-channel mode"},
 			L{"Установлена одна планка. Вторая такая же заметно поднимает минимальный FPS в играх, зависящих от процессора.", "One module is installed. A second identical one noticeably raises minimum FPS in CPU-bound games."}, "")
+		row("speed", L{"Память", "Memory"}, L{"Одноканальный режим", "Single-channel mode"},
+			L{"1 планка", "1 module"}, L{}, L{"2 планки", "2 modules"}, whatDo)
+		easy("Стоит одна планка памяти", "Only one memory stick is installed",
+			"С двумя одинаковыми игры идут ровнее. Это покупка и установка детали, программа сделать это не может: попросите того, кто разбирается.", "Games run more evenly with two matching sticks. This means buying and fitting a part, which the program cannot do: ask someone who knows PCs.")
 	}
 	for _, s := range si.Sticks {
 		slow := (s.Type == 26 && s.Configured > 0 && s.Configured <= 2666) || (s.Type == 34 && s.Configured > 0 && s.Configured <= 4800)
 		if slow {
 			add("warn", L{fmt.Sprintf("Память работает на %d МГц", s.Configured), fmt.Sprintf("Memory runs at %d MHz", s.Configured)},
 				L{"Похоже на базовую частоту без профиля XMP/EXPO. Включите профиль в BIOS: в открытом тесте CS2 это дало +2,3% P1, а вместе с настройкой таймингов +3,9% P1 и +6,6% P0.1.", "This looks like the base speed without an XMP/EXPO profile. Enable the profile in the BIOS: in the open CS2 test it gave +2.3% P1, and with timing tuning +3.9% P1 and +6.6% P0.1."}, "lab")
+			row("speed", L{"Память", "Memory"}, L{"Профиль XMP или EXPO в BIOS", "XMP or EXPO profile in the BIOS"},
+				L{fmt.Sprintf("%d МГц", s.Configured), fmt.Sprintf("%d MHz", s.Configured)}, L{"базовая частота", "base speed"},
+				L{"паспортная частота памяти", "rated speed of the memory"}, howTo)
+			easy("Оперативная память, похоже, работает не на полной скорости", "The memory seems to run below full speed",
+				"Это включается в настройках платы до загрузки Windows (BIOS, пункт XMP или EXPO). Программа туда не заходит. Если не уверены, не меняйте сами.", "Turned on in the BIOS (XMP or EXPO). If unsure, leave it.")
 			break
 		}
 	}
@@ -483,13 +566,29 @@ func Findings(si SystemInfo, views []TweakView) []Finding {
 			if pct < 15 {
 				add("warn", L{fmt.Sprintf("На системном диске свободно %.0f ГБ (%.0f%%)", v.FreeGB, pct), fmt.Sprintf("System drive has %.0f GB free (%.0f%%)", v.FreeGB, pct)},
 					L{"SSD замедляется при заполнении выше 85%, а обновлениям Windows нужно место.", "An SSD slows down above 85% full, and Windows updates need room."}, "cleanup")
+				row("speed", L{"Системный диск", "System drive"}, L{"Нужно место для обновлений и скорости", "Updates and speed need free room"},
+					L{fmt.Sprintf("%.0f %% свободно", pct), fmt.Sprintf("%.0f%% free", pct)}, L{fmt.Sprintf("%.0f ГБ", v.FreeGB), fmt.Sprintf("%.0f GB", v.FreeGB)},
+					L{"от 15 %", "15% or more"}, L{"Очистить", "Clean up"})
+				easy("На главном диске мало места", "The main drive is running out of space",
+					fmt.Sprintf("Свободно %.0f ГБ. Windows и играм нужен запас для обновлений.", v.FreeGB), fmt.Sprintf("%.0f GB free. Updates need room.", v.FreeGB))
 			}
 		}
 	}
 	for _, dk := range si.Disks {
 		if dk.Health != "" && !strings.EqualFold(dk.Health, "Healthy") {
+			state := L{dk.Health, dk.Health}
+			switch strings.ToLower(dk.Health) {
+			case "warning":
+				state = L{"Предупреждение", "Warning"}
+			case "unhealthy":
+				state = L{"Неисправен", "Unhealthy"}
+			}
 			add("critical", L{"Диск сообщает о проблемах: " + dk.Name, "A drive reports problems: " + dk.Name},
-				L{"Состояние: " + dk.Health + ". Сделайте копию важных данных с этого диска.", "Status: " + dk.Health + ". Back up important data from this drive."}, "")
+				L{"Состояние по данным Windows: " + state.RU + ". Сначала скопируйте важные файлы на другой диск или в облако, потом замените этот диск.", "Windows reports: " + state.EN + ". First copy important files to another drive or the cloud, then replace this one."}, "backup")
+			row("stab", L{"Диск " + dk.Name, "Drive " + dk.Name}, L{"Сделайте копию важных файлов", "Back up your important files"},
+				state, L{"по данным Windows", "reported by Windows"}, L{"без предупреждений", "no warnings"}, whatDo)
+			easy("Один из дисков сообщает о неисправности: "+dk.Name, "One of the drives reports a fault: "+dk.Name,
+				"Сначала скопируйте с него важные файлы на другой диск или в облако, потом покажите компьютер мастеру.", "Copy your important files off it, then have the PC checked.")
 		}
 	}
 	if si.HiberGB >= 1 && !si.Battery {
@@ -504,24 +603,32 @@ func Findings(si SystemInfo, views []TweakView) []Finding {
 		if g.Link > 0 && g.LinkMax > g.Link {
 			add("warn", L{fmt.Sprintf("Видеокарта работает на PCIe x%d из x%d", g.Link, g.LinkMax), fmt.Sprintf("The GPU runs at PCIe x%d out of x%d", g.Link, g.LinkMax)},
 				L{"Карта стоит не в основном слоте, или плата делит его линии с занятым слотом M.2. Проверьте по руководству к материнской плате.", "The card is not in the primary slot, or the board shares its lanes with an occupied M.2 slot. Check the motherboard manual."}, "lab")
+			row("speed", L{"Видеокарта", "Graphics card"}, L{"Слот или общие линии платы", "Slot or shared board lanes"},
+				L{fmt.Sprintf("PCIe x%d", g.Link), fmt.Sprintf("PCIe x%d", g.Link)}, L{}, L{fmt.Sprintf("x%d", g.LinkMax), fmt.Sprintf("x%d", g.LinkMax)}, whatDo)
+			easy("Видеокарта подключена не на полную скорость", "The graphics card is not connected at full speed",
+				"Чаще всего она стоит не в том разъёме на плате. Программа это не исправит: попросите того, кто разбирается в сборке.", "Usually it sits in the wrong slot on the board. The program cannot fix this: ask someone who builds PCs.")
 			break
 		}
 	}
 	pl := platformOf(si)
 	if pl.Laptop {
 		add("info", L{"Ноутбук: производительность ограничивает охлаждение", "Laptop: cooling limits performance"},
-			L{"В открытом тесте CS2 подставка с охлаждением дала ноутбуку +25% среднего FPS и +32% P1. Ни один твик Windows столько не даёт.", "In the open CS2 test a cooling pad gave a laptop +25% average FPS and +32% P1. No Windows tweak gives that much."}, "lab")
+			L{"По словам автора теста, охлаждающая подставка сильно помогла его ноутбуку, который сбрасывал частоту от перегрева; записей этого замера в открытых данных нет.", "According to the test author, a cooling pad helped their overheating, throttling laptop a lot; the open data has no recordings of that measurement."}, "lab")
 	}
 	if pl.DualX3D {
 		add("info", L{"Двухкристальный Ryzen X3D: нужна «Сбалансированная» схема питания", "Dual-CCD Ryzen X3D: use the Balanced power plan"},
 			L{"Windows направляет игру на кристалл с 3D V-Cache через парковку ядер. Производительные схемы её отключают и снижают FPS.", "Windows steers the game to the 3D V-Cache die through core parking. Performance plans disable it and lower FPS."}, "lab")
 	} else if pl.AM5 {
 		add("info", L{"AMD AM5: основной резерв находится в BIOS", "AMD AM5: the main headroom is in the BIOS"},
-			L{"В открытом тесте CS2 на этой платформе профиль памяти, тайминги и PBO дали больше, чем все настройки Windows. Список с цифрами на странице «Данные тестов».", "In the open CS2 test on this platform the memory profile, timings and PBO gave more than every Windows setting. The list with numbers is on the Test data page."}, "lab")
+			L{"В открытом тесте CS2 на этой платформе профиль памяти, тайминги и PBO дали больше, чем все настройки Windows. Список с цифрами в разделе «Замеры → Данные тестов».", "In the open CS2 test on this platform the memory profile, timings and PBO gave more than every Windows setting. The list with numbers is under Measure → Test data."}, "lab")
 	}
 	if si.PendingReboot {
 		add("warn", L{"Windows ждёт перезагрузки", "Windows is waiting for a restart"},
-			L{"Перезагрузитесь перед замерами: незавершённые обновления искажают результаты.", "Restart before measuring: unfinished updates distort results."}, "")
+			L{"Перезагрузитесь перед замерами: незавершённые обновления искажают результаты.", "Restart before measuring: unfinished updates distort results."}, "update")
+		row("stab", L{"Windows", "Windows"}, L{"Обновления не закончены", "Updates are not finished"},
+			L{"Ждёт перезагрузки", "Restart pending"}, L{}, L{"без ожидания", "nothing pending"}, whatDo)
+		easy("Нужно перезагрузить компьютер", "The computer needs a restart",
+			"Windows не закончила обновление. Нажмите Пуск → Перезагрузка.", "Windows has not finished an update. Choose Start → Restart.")
 	}
 	legacy := 0
 	for _, v := range views {
@@ -530,8 +637,12 @@ func Findings(si SystemInfo, views []TweakView) []Finding {
 		}
 	}
 	if legacy > 0 {
-		add("warn", L{fmt.Sprintf("Найдено старых твиков без пользы: %d", legacy), fmt.Sprintf("Legacy tweaks with no benefit found: %d", legacy)},
+		add("warn", L{fmt.Sprintf("Найдено старых твиков без пользы: %d", legacy), fmt.Sprintf("Old tweaks with no benefit found: %d", legacy)},
 			L{"Следы прошлых оптимизаторов. Их можно вернуть к стандартным значениям Windows.", "Traces of earlier optimizers. They can be returned to Windows defaults."}, "legacy")
+		row("speed", L{"Старые твики", "Old tweaks"}, L{"Следы прошлых оптимизаторов", "Left over from other optimizers"},
+			L{fmt.Sprintf("%d", legacy), fmt.Sprintf("%d", legacy)}, L{"пользы нет", "no benefit"}, L{"стандарт Windows", "Windows default"}, L{"Сбросить к стандарту", "Reset to default"})
+		easy("Остались настройки от других «ускорителей»", "Leftovers from other PC boosters",
+			fmt.Sprintf("Найдено %d. Пользы от них нет, их можно вернуть к обычным значениям Windows.", legacy), fmt.Sprintf("%d found. They give no benefit and can be undone.", legacy))
 	}
 	if !si.Admin {
 		add("info", L{"Запущено без прав администратора", "Running without administrator rights"},
@@ -558,5 +669,11 @@ func sysDriveLetter(si SystemInfo) string {
 var levelRank = map[string]int{"critical": 0, "warn": 1, "info": 2, "good": 3}
 
 func sortFindings(f []Finding) {
-	sort.SliceStable(f, func(i, j int) bool { return levelRank[f[i].Level] < levelRank[f[j].Level] })
+	stab := func(x Finding) bool { return x.Row != nil && x.Row.Group == "stab" }
+	sort.SliceStable(f, func(i, j int) bool {
+		if a, b := levelRank[f[i].Level], levelRank[f[j].Level]; a != b {
+			return a < b
+		}
+		return stab(f[i]) && !stab(f[j])
+	})
 }

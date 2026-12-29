@@ -18,6 +18,7 @@ import (
 	"github.com/wailsapp/go-webview2/pkg/edge"
 	"github.com/wailsapp/go-webview2/webviewloader"
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
 var (
@@ -149,11 +150,17 @@ func createWindow(title string) (uintptr, error) {
 	cls, _ := windows.UTF16PtrFromString("WinTunerWindow")
 	ttl, _ := windows.UTF16PtrFromString(title)
 	cursor, _, _ := pLoadCursorW.Call(0, 32512) // IDC_ARROW
-	var icon uintptr
+	// go-winres stores the icon group under the name "APP", not under a number
+	appName, _ := windows.UTF16PtrFromString("APP")
+	icon, _, _ := pLoadIconW.Call(inst, uintptr(unsafe.Pointer(appName)))
 	for id := uintptr(1); id < 16 && icon == 0; id++ {
 		icon, _, _ = pLoadIconW.Call(inst, id)
 	}
-	brush, _, _ := pCreateSolidBrush.Call(0x00100e0d) // BGR of the UI background
+	dark, bg := uint32(1), uintptr(0x0011120f) // BGR of the UI background
+	if systemLight() {
+		dark, bg = 0, 0x00f4f5f3
+	}
+	brush, _, _ := pCreateSolidBrush.Call(bg)
 	wc := wndClassEx{WndProc: windows.NewCallback(wndProc), Instance: inst, Cursor: cursor, Icon: icon, IconSm: icon,
 		Background: brush, ClassName: cls}
 	wc.Size = uint32(unsafe.Sizeof(wc))
@@ -181,8 +188,7 @@ func createWindow(title string) (uintptr, error) {
 	if hwnd == 0 {
 		return 0, fmt.Errorf("CreateWindowEx: %v", err)
 	}
-	dark := uint32(1)
-	pDwmSetWindowAttribute.Call(hwnd, 20, uintptr(unsafe.Pointer(&dark)), 4) // dark title bar
+	pDwmSetWindowAttribute.Call(hwnd, 20, uintptr(unsafe.Pointer(&dark)), 4) // title bar follows the Windows theme
 	return hwnd, nil
 }
 
@@ -466,4 +472,15 @@ func main() {
 	}
 	messageLoop()
 	app.Logf("exit")
+}
+
+// systemLight reports whether Windows apps are set to the light theme.
+func systemLight() bool {
+	k, err := registry.OpenKey(registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`, registry.QUERY_VALUE)
+	if err != nil {
+		return false
+	}
+	defer k.Close()
+	v, _, err := k.GetIntegerValue("AppsUseLightTheme")
+	return err == nil && v == 1
 }

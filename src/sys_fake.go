@@ -18,18 +18,19 @@ import (
 // fakeSys simulates a Windows gaming PC in memory so the engine, the HTTP API
 // and the interface can be exercised on any platform.
 type fakeSys struct {
-	mu     sync.Mutex
-	reg    map[string]map[string]RV // lower(key) -> name -> value
-	power  map[string]uint64
-	plan   string
-	bcd    map[string]string
-	admin  bool
-	root   string
-	procs  map[string]bool
-	aff    map[string]uint64
-	tcp    string          // receive window auto-tuning level
-	apps   []string        // installed Store package names
-	locked map[string]bool // lower(key) guarded by Windows even for admins (UCPD)
+	recycled, launched []string
+	mu                 sync.Mutex
+	reg                map[string]map[string]RV // lower(key) -> name -> value
+	power              map[string]uint64
+	plan               string
+	bcd                map[string]string
+	admin              bool
+	root               string
+	procs              map[string]bool
+	aff                map[string]uint64
+	tcp                string          // receive window auto-tuning level
+	apps               []string        // installed Store package names
+	locked             map[string]bool // lower(key) guarded by Windows even for admins (UCPD)
 	// test hooks: regErr makes RegGet fail for a key; wHook can fail a registry write ("set"/"del")
 	regErr map[string]bool
 	wHook  func(op, key, name string) error
@@ -52,6 +53,21 @@ func (f *fakeSys) powerKeyOf(scheme, sub, set string) (string, bool) {
 	}
 	return strings.ToLower(scheme) + "|" + sub + set, false
 }
+
+// Drives: the system drive is the fake root, the others are folders next to it.
+func (f *fakeSys) Drives() []Drive {
+	const g = 1 << 30
+	return []Drive{
+		{Letter: "C:", Size: 223 * g, Free: 21 * g, System: true, root: f.root},
+		{Letter: "D:", Label: "Games", Size: 932 * g, Free: 512 * g, root: f.root + "-d"},
+		{Letter: "F:", Label: "Data", Size: 466 * g, Free: 130 * g, root: f.root + "-f"},
+	}
+}
+func (f *fakeSys) demoSizes() (int64, int64, int64, bool) {
+	const g = 1 << 30
+	return 61 * g, 74 * g, 38 * g, os.Getenv("WT_DEMO") != ""
+}
+func (f *fakeSys) Icons(paths []string) []string { return make([]string, len(paths)) }
 
 const fakeEth = "{3F1C2A10-6B7D-4E21-9A55-0C1D2E3F4A5B}"
 
@@ -113,6 +129,18 @@ func newFakeSys(root string, admin bool) *fakeSys {
 }
 
 func (f *fakeSys) seed() {
+	if os.Getenv("WT_DEMO") != "" {
+		for i, p := range []struct {
+			name, by string
+			kb       uint64
+		}{{"Adobe Creative Cloud", "Adobe", 4200000}, {"Epic Games Launcher", "Epic Games", 1300000}, {"Old Driver Updater", "Unknown", 180000}, {"7-Zip 24.08", "Igor Pavlov", 5600}, {"D5 Launcher", "D5 Inc.", 617425669}} {
+			k := uninstallRoots[0] + `\demo` + strconv.Itoa(i)
+			_ = f.RegSet(k, "DisplayName", *SZ(p.name))
+			_ = f.RegSet(k, "Publisher", *SZ(p.by))
+			_ = f.RegSet(k, "UninstallString", *SZ(`C:\demo\un.exe`))
+			_ = f.RegSet(k, "EstimatedSize", *DW(p.kb))
+		}
+	}
 	w := func(rel, content string, age time.Duration) {
 		p := filepath.Join(f.root, filepath.FromSlash(rel))
 		_ = os.MkdirAll(filepath.Dir(p), 0o755)
@@ -128,6 +156,15 @@ func (f *fakeSys) seed() {
 	w("Users/me/AppData/Local/Temp/fresh.tmp", big, time.Minute)
 	w("Windows/Temp/cab_1234.tmp", big+big, 96*time.Hour)
 	w("Windows/SoftwareDistribution/Download/a/b/update.cab", strings.Repeat(big, 6), 400*time.Hour)
+	if os.Getenv("WT_DEMO") != "" {
+		w("Users/me/Downloads/old-driver-setup.exe", strings.Repeat(big, 9), 2000*time.Hour)
+		w("Program Files/Epic Games/Fortnite/content.pak", strings.Repeat(big, 24), time.Hour)
+		w("Users/me/Videos/clip.mp4", strings.Repeat(big, 14), time.Hour)
+		w("Windows/System32/core.dll", strings.Repeat(big, 11), time.Hour)
+		w("../"+filepath.Base(f.root)+"-d/SteamLibrary/steamapps/game.pak", strings.Repeat(big, 30), time.Hour)
+		w("../"+filepath.Base(f.root)+"-d/Renders/scene.d5a", strings.Repeat(big, 12), time.Hour)
+		w("../"+filepath.Base(f.root)+"-f/Archive/old.zip", strings.Repeat(big, 8), time.Hour)
+	}
 	w("Users/me/AppData/Local/CrashDumps/cs2.exe.1.dmp", strings.Repeat(big, 4), 200*time.Hour)
 	w("Users/me/AppData/Local/NVIDIA/DXCache/abc.bin", big+big, 10*time.Hour)
 	w("Users/me/AppData/Local/Microsoft/Windows/Explorer/thumbcache_256.db", big, 10*time.Hour)
@@ -263,6 +300,15 @@ func (f *fakeSys) Run(name string, args ...string) (string, int, error) {
 	case "sc":
 		if len(args) == 4 && args[0] == "config" {
 			_ = f.RegSet(svcRoot+args[1], "Start", RV{T: "dword", N: reSvcStart[args[3]]})
+			// sc.exe sets the delayed flag for delayed-auto and clears it for auto
+			switch args[3] {
+			case "delayed-auto":
+				_ = f.RegSet(svcRoot+args[1], "DelayedAutostart", RV{T: "dword", N: 1})
+			case "auto":
+				if _, ok, _ := f.RegGet(svcRoot+args[1], "DelayedAutostart"); ok {
+					_ = f.RegDel(svcRoot+args[1], "DelayedAutostart")
+				}
+			}
 			return "[SC] ChangeServiceConfig SUCCESS", 0, nil
 		}
 	case "bcdedit":
@@ -362,7 +408,7 @@ var reSafe = regexp.MustCompile(`[^A-Za-z]`)
 
 func (f *fakeSys) Env(name string) string {
 	m := map[string]string{"TEMP": "Users/me/AppData/Local/Temp", "LOCALAPPDATA": "Users/me/AppData/Local",
-		"APPDATA": "Users/me/AppData/Roaming", "SystemRoot": "Windows", "ProgramData": "ProgramData"}
+		"APPDATA": "Users/me/AppData/Roaming", "USERPROFILE": "Users/me", "SystemRoot": "Windows", "SystemDrive": ".", "ProgramData": "ProgramData"}
 	if v, ok := m[reSafe.ReplaceAllString(name, "")]; ok {
 		return filepath.Join(f.root, filepath.FromSlash(v))
 	}
@@ -420,7 +466,9 @@ func (f *fakeSys) Counters() Counters {
 func (f *fakeSys) TimerResolutionMs() float64 { return 15.625 }
 func (f *fakeSys) RecycleBin() (int64, int64) { return 734003200, 41 }
 func (f *fakeSys) EmptyRecycleBin() error     { return nil }
-func (f *fakeSys) Open(string) error          { return nil }
+func (f *fakeSys) Open(t string) error        { f.launched = append(f.launched, t); return nil }
+func (f *fakeSys) Recycle(p string) error     { f.recycled = append(f.recycled, p); return os.Remove(p) }
+func (f *fakeSys) Launch(c string) error      { f.launched = append(f.launched, c); return nil }
 
 func (f *fakeSys) Ping(ip string, n, _ int) []float64 {
 	base := map[string]float64{"192.168.1.254": 0.6, "1.1.1.1": 9.8, "8.8.8.8": 12.4}[ip]

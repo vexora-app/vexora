@@ -368,7 +368,7 @@ func TestFindings(t *testing.T) {
 	for _, x := range fs {
 		joined += x.Title.EN + "|"
 	}
-	for _, want := range []string{"60 Hz out of 144", "2133 MHz", "System drive", "WDC WD5000AAKX", "VBS", "Legacy tweaks"} {
+	for _, want := range []string{"60 Hz out of 144", "2133 MHz", "System drive", "WDC WD5000AAKX", "VBS", "Old tweaks"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing finding %q in %s", want, joined)
 		}

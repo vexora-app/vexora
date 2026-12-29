@@ -11,12 +11,18 @@ import (
 // Checks are findings that need a look at the live system (registry, files), not just the hardware inventory.
 func (e *Engine) Checks(si SystemInfo) []Finding {
 	var f []Finding
-	add := func(level string, title, text L, goTo string) { f = append(f, Finding{level, title, text, goTo}) }
+	add := func(level string, title, text L, goTo string) {
+		f = append(f, Finding{Level: level, Title: title, Text: text, Go: goTo})
+	}
+	easy := func(tr, te, xr, xe string) { f[len(f)-1].Easy = &Easy{L{tr, te}, L{xr, xe}} }
 
 	// page file switched off: the most common "optimization" that causes crashes
 	if v, ok, _ := e.sys.RegGet(kMM, "PagingFiles"); ok && strings.TrimSpace(strings.ReplaceAll(v.S, "\n", "")) == "" {
 		add("critical", L{"Файл подкачки отключён", "The page file is turned off"},
 			L{"Игры и драйверы резервируют память с расчётом на подкачку; без неё возможны вылеты даже при свободной памяти. Верните «Автоматически выбирать объём» в Параметры системы → Дополнительно → Быстродействие → Виртуальная память.", "Games and drivers reserve memory expecting a page file; without one they can crash even with RAM free. Restore automatic sizing in System Properties → Advanced → Performance → Virtual memory."}, "")
+		f[len(f)-1].Row = &Row{"stab", L{"Файл подкачки", "Page file"}, L{"Без него игры и программы вылетают", "Without it games and programs crash"}, L{"Выключен", "Off"}, L{}, L{"включён", "on"}, L{"Что делать", "What to do"}}
+		easy("Отключена запасная память Windows", "The Windows spare memory is turned off",
+			"Из-за этого игры и программы могут закрываться сами. Откройте «Параметры системы», раздел «Виртуальная память», и поставьте галочку «Автоматически».", "Games and programs may close on their own. Open System Properties, Virtual memory, and tick the automatic option.")
 	}
 
 	// Secure Boot: Windows 11 and several anti-cheats depend on it
@@ -54,6 +60,9 @@ func (e *Engine) Checks(si SystemInfo) []Finding {
 	if on >= 12 {
 		add("warn", L{fmt.Sprintf("В автозагрузке %d программ", on), fmt.Sprintf("%d programs start with Windows", on)},
 			L{"Каждая занимает память и процессор в фоне и удлиняет вход в систему. Отключите лишние: запись останется, программа просто не будет стартовать сама.", "Each uses memory and CPU in the background and lengthens sign-in. Disable the extras: the entry stays, the program just will not start on its own."}, "startup")
+		f[len(f)-1].Row = &Row{"speed", L{"Автозагрузка", "Startup"}, L{"Программы, которые стартуют с Windows", "Programs that start with Windows"}, L{fmt.Sprintf("%d", on), fmt.Sprintf("%d", on)}, L{}, L{"только нужные", "only what you need"}, L{"Открыть", "Open"}}
+		easy("Слишком много программ запускается вместе с Windows", "Too many programs start with Windows",
+			fmt.Sprintf("Сейчас %d. Они замедляют включение и работают в фоне.", on), fmt.Sprintf("%d now. They slow down start-up and keep running in the background.", on))
 	}
 
 	// other volumes nearly full

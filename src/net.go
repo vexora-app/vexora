@@ -114,15 +114,19 @@ func NetFindings(ni NetInfo) []Finding {
 	}
 	if act.Wifi {
 		if wired {
-			f = append(f, Finding{"warn", L{"Интернет идёт через Wi‑Fi, хотя есть сетевая карта", "Traffic goes over Wi‑Fi although a network card is present"},
-				L{"Wi‑Fi добавляет задержку и скачки пинга. Кабель к роутеру — самое заметное улучшение сети для игр.", "Wi‑Fi adds latency and ping spikes. A cable to the router is the biggest network improvement for games."}, "network"})
+			f = append(f, Finding{Level: "warn", Title: L{"Интернет идёт через Wi‑Fi, хотя есть сетевая карта", "Traffic goes over Wi‑Fi although a network card is present"},
+				Text: L{"Wi‑Fi добавляет задержку и скачки пинга. Кабель к роутеру — самое заметное улучшение сети для игр.", "Wi‑Fi adds latency and ping spikes. A cable to the router is the biggest network improvement for games."}, Go: "network"})
+			f[len(f)-1].Row = &Row{"speed", L{"Сеть", "Network"}, L{"Есть сетевая карта, а идёт Wi‑Fi", "A network card is there, traffic uses Wi‑Fi"}, L{"Wi‑Fi", "Wi‑Fi"}, L{}, L{"кабель", "cable"}, L{"Открыть", "Open"}}
+			f[len(f)-1].Easy = &Easy{L{"Интернет идёт по Wi‑Fi, а не по проводу", "The internet goes over Wi‑Fi, not a cable"}, L{"В играх по сети это даёт рывки. Если можете дотянуть провод до роутера, будет ровнее.", "This causes stutter in online games. A cable to the router is steadier."}}
 		} else {
-			f = append(f, Finding{"info", L{"Подключение по Wi‑Fi", "Connected over Wi‑Fi"},
-				L{"Для соревновательных игр кабель стабильнее: меньше джиттер и потерь. Проверьте пинг на странице «Сеть».", "For competitive games a cable is steadier: less jitter and loss. Check ping on the Network page."}, "network"})
+			f = append(f, Finding{Level: "info", Title: L{"Подключение по Wi‑Fi", "Connected over Wi‑Fi"},
+				Text: L{"Для соревновательных игр кабель стабильнее: меньше джиттер и потерь. Проверьте пинг на странице «Сеть».", "For competitive games a cable is steadier: less jitter and loss. Check ping on the Network page."}, Go: "network"})
 		}
 	} else if act.Mbps > 0 && act.Mbps < 1000 {
-		f = append(f, Finding{"warn", L{fmt.Sprintf("Сетевая карта работает на %d Мбит/с", act.Mbps), fmt.Sprintf("The network card runs at %d Mbit/s", act.Mbps)},
-			L{"Обычно это повреждённый кабель или кабель с 4 жилами вместо 8. Гигабитной карте нужен кабель Cat5e или лучше.", "This is usually a damaged cable or one with 4 wires instead of 8. A gigabit card needs a Cat5e cable or better."}, "network"})
+		f = append(f, Finding{Level: "warn", Title: L{fmt.Sprintf("Сетевая карта работает на %d Мбит/с", act.Mbps), fmt.Sprintf("The network card runs at %d Mbit/s", act.Mbps)},
+			Text: L{"Обычно это повреждённый кабель или кабель с 4 жилами вместо 8. Гигабитной карте нужен кабель Cat5e или лучше.", "This is usually a damaged cable or one with 4 wires instead of 8. A gigabit card needs a Cat5e cable or better."}, Go: "network"})
+		f[len(f)-1].Row = &Row{"speed", L{"Сеть", "Network"}, L{"Проверьте кабель", "Check the cable"}, L{fmt.Sprintf("%d Мбит/с", act.Mbps), fmt.Sprintf("%d Mbit/s", act.Mbps)}, L{}, L{"1000 Мбит/с", "1000 Mbit/s"}, L{"Открыть", "Open"}}
+		f[len(f)-1].Easy = &Easy{L{"Интернет по проводу работает медленнее, чем мог бы", "The wired internet is slower than it could be"}, L{"Чаще всего виноват старый или повреждённый провод. Попробуйте другой.", "Usually an old or damaged cable is to blame. Try another one."}}
 	}
 	return f
 }

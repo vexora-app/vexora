@@ -31,8 +31,12 @@ type Action struct {
 	AbsentOK bool     `json:"absentOk,omitempty"`
 	Also     []uint64 `json:"also,omitempty"` // other numeric values that also count as desired
 
-	Svc   string `json:"svc,omitempty"`
-	Start int    `json:"start,omitempty"` // 2 auto, 3 manual, 4 disabled
+	Svc     string `json:"svc,omitempty"`
+	Start   int    `json:"start,omitempty"`   // 2 auto, 3 manual, 4 disabled
+	Delayed bool   `json:"delayed,omitempty"` // svc, Start 2: automatic (delayed start)
+	// Exact: only this exact state counts as done (Windows defaults: "manual" is not satisfied by
+	// "disabled", Balanced is not satisfied by another performance plan)
+	Exact bool `json:"exact,omitempty"`
 
 	Sub     string `json:"sub,omitempty"`
 	Setting string `json:"setting,omitempty"`
@@ -60,19 +64,24 @@ func (s State) String() string {
 }
 
 type Tweak struct {
-	ID       string   `json:"id"`
-	Cat      string   `json:"cat"`      // gaming | system | power | network | privacy | comfort | services | security
-	Goal     string   `json:"goal"`     // latency | fps | background | space | privacy | comfort | stability
-	Evidence string   `json:"evidence"` // MEASURED | PLAUSIBLE | PLACEBO | HARMFUL
-	Risk     string   `json:"risk"`     // SAFE | LOW | MODERATE | HIGH | EXPERIMENTAL
-	Tier     int      `json:"tier"`     // 1 balanced, 2 competitive, 3 maximum, 0 manual only
-	Reboot   string   `json:"reboot"`   // "" | relogin | reboot
-	Myth     bool     `json:"myth"`     // actions describe the Windows default; "applied" means clean
-	Title    L        `json:"title"`
-	Short    L        `json:"short"` // myths: neutral name of the checked setting
-	Desc     L        `json:"desc"`
-	Why      L        `json:"why"` // evidence note / trade-off
-	Actions  []Action `json:"-"`
+	ID       string `json:"id"`
+	Cat      string `json:"cat"`      // gaming | system | power | network | privacy | comfort | services | security
+	Goal     string `json:"goal"`     // latency | fps | background | space | privacy | comfort | stability
+	Evidence string `json:"evidence"` // MEASURED | PLAUSIBLE | PLACEBO | HARMFUL
+	Risk     string `json:"risk"`     // SAFE | LOW | MODERATE | HIGH | EXPERIMENTAL
+	Tier     int    `json:"tier"`     // 1 balanced, 2 competitive, 3 maximum, 0 manual only
+	Reboot   string `json:"reboot"`   // "" | relogin | reboot
+	Myth     bool   `json:"myth"`     // actions describe the Windows default; "applied" means clean
+	Title    L      `json:"title"`
+	Short    L      `json:"short"` // myths: neutral name of the checked setting
+	Desc     L      `json:"desc"`
+	// Name is set where the title is an action ("Turn off X"): the settings row then names the
+	// thing itself and its switch shows whether the thing runs now (on = tweak not applied).
+	Name L `json:"name"`
+	// Takes says what the user loses, so the plan can list such changes apart.
+	Takes   L        `json:"takes"`
+	Why     L        `json:"why"` // evidence note / trade-off
+	Actions []Action `json:"-"`
 
 	Win11Only   bool               `json:"-"`
 	DesktopOnly bool               `json:"-"`
@@ -129,6 +138,7 @@ func nowStr() string { return time.Now().Format(time.RFC3339) }
 
 type Engine struct {
 	sys     Sys
+	folders folderSet
 	mu      sync.Mutex
 	journal []Entry
 	info    SystemInfo
@@ -362,7 +372,11 @@ func (a Action) desired() State {
 		}
 		return State{Exists: true, Val: *a.Val}
 	case "svc":
-		return State{Exists: true, Val: RV{T: "dword", N: uint64(a.Start)}}
+		st := State{Exists: true, Val: RV{T: "dword", N: uint64(a.Start)}}
+		if a.Delayed {
+			st.Val.S = "delayed"
+		}
+		return st
 	case "power":
 		return State{Exists: true, Val: RV{T: "dword", N: a.Idx}}
 	case "plan":
@@ -408,6 +422,10 @@ func (e *Engine) match(a Action, cur State) bool {
 		if !cur.Exists {
 			return true // service not installed: nothing to do
 		}
+		if a.Exact {
+			// the delayed flag only means something for automatic start
+			return cur.Val.N == want.Val.N && (a.Start != 2 || (cur.Val.S == "delayed") == a.Delayed)
+		}
 		if a.Start == 3 {
 			return cur.Val.N >= 3 // disabled also satisfies "not automatic"
 		}
@@ -415,6 +433,9 @@ func (e *Engine) match(a Action, cur State) bool {
 	case "power":
 		return !cur.Exists || cur.Val.N == a.Idx
 	case "plan":
+		if a.Exact {
+			return strings.EqualFold(cur.Val.S, a.Plan)
+		}
 		if cur.Val.S == a.Plan || cur.Val.S == planUltimate {
 			return true
 		}
@@ -685,6 +706,11 @@ func (e *Engine) view(t *Tweak) TweakView {
 func (e *Engine) Views() []TweakView {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	return e.viewsLocked()
+}
+
+// viewsLocked is Views for callers that already hold e.mu.
+func (e *Engine) viewsLocked() []TweakView {
 	e.cache = map[string]string{}
 	defer func() { e.cache = nil }()
 	out := make([]TweakView, 0, len(Catalog))
